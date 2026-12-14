@@ -11,7 +11,7 @@ namespace KeybindManager.Properties
 
         public const string Author = "PBalint817";
 
-        public const string Version = "4.0.0";
+        public const string Version = "4.1.0";
 
         public const string DownloadLink = "";
 
