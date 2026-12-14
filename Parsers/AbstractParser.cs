@@ -1,27 +1,53 @@
-﻿using MelonLoader;
-using System.Collections.Specialized;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using MelonLoader;
 using UnityEngine;
 
 namespace KeybindManager
 {
+    /// <summary>Where a listener gets its keys from.</summary>
     public abstract class AbstractParser
     {
-        public override string ToString()
-        {
-            return Utils.GetKeybindString(ForceOrder, KeysInternal);
-        }
         protected bool _forceOrder;
+
+        protected static readonly KeyCode[] EmptyKeys = Array.Empty<KeyCode>();
+
+        /// <summary>The arguments are null only when that part was never set; the same value set again is still not null.</summary>
+        public delegate void ParserReloadHandler(AbstractParser instance, KeyCode[] oldKeys, bool? oldForceOrder);
+
+        public event ParserReloadHandler OnReload;
+
         public virtual bool ForceOrder => _forceOrder;
 
-        protected readonly static KeyCode[] EmptyKeys = Array.Empty<KeyCode>();
-        protected void InvokeOnReload(KeyCode[]? oldKeys, bool? oldForceOrder)
+        public KeyCode[] Keys => KeysInternal.ToArray();
+
+        public bool LastReloadSuccess { get; protected set; }
+
+        private KeyCode[] _keys;
+
+        /// <summary>The keys without duplicates. Setting it does not raise OnReload, the caller does that.</summary>
+        protected internal KeyCode[] KeysInternal
         {
-            if (OnReload is null) return;
-            foreach (ParserReloadHandler item in OnReload.GetInvocationList())
+            get => _keys ?? EmptyKeys;
+            protected set
+            {
+                if (value == null) throw new ArgumentNullException(nameof(value));
+                _keys = value.Distinct().ToArray();
+            }
+        }
+
+        public abstract void Reload();
+
+        protected void InvokeOnReload(KeyCode[] oldKeys, bool? oldForceOrder)
+        {
+            var handlers = OnReload;
+            if (handlers == null) return;
+            foreach (ParserReloadHandler item in handlers.GetInvocationList())
             {
                 try
                 {
-                    item?.Invoke(this, oldKeys, oldForceOrder);
+                    item(this, oldKeys, oldForceOrder);
                 }
                 catch (Exception ex)
                 {
@@ -30,36 +56,9 @@ namespace KeybindManager
             }
         }
 
-        /// <summary>
-        /// The arguments are null only if they were never updated (e.g. even if they were set to the same thing, they still won't be null)
-        /// </summary>
-        public delegate void ParserReloadHandler(AbstractParser instance, KeyCode[]? oldKeys, bool? oldForceOrder);
-
-        public event ParserReloadHandler? OnReload;
-        public KeyCode[] Keys => KeysInternal.ToArray();
-
-        private KeyCode[]? _keys;
-        protected internal KeyCode[] KeysInternal {
-            get
-            {
-                return _keys ??= EmptyKeys;
-            }
-            protected set
-            {
-                var oldKeys = _keys;
-                ArgumentNullException.ThrowIfNull(value, nameof(value));
-                var newKeys = new List<KeyCode>();
-                foreach (var key in value)
-                {
-                    if (!newKeys.Contains(key))
-                    {
-                        newKeys.Add(key);
-                    }
-                }
-                _keys = newKeys.ToArray();
-            }
+        public override string ToString()
+        {
+            return Utils.GetKeybindString(ForceOrder, KeysInternal);
         }
-        public bool LastReloadSuccess { get; protected set; }
-        public abstract void Reload();
     }
 }

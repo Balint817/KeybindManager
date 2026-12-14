@@ -1,4 +1,4 @@
-﻿namespace KeybindManager
+namespace KeybindManager
 {
     public enum SpecialKeyType
     {

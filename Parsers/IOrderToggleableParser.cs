@@ -1,4 +1,4 @@
-﻿namespace KeybindManager.Parsers
+namespace KeybindManager.Parsers
 {
     public interface IOrderToggleableParser
     {

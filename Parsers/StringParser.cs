@@ -1,37 +1,13 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System;
 
 namespace KeybindManager
 {
+    /// <summary>Keys read from a plain string, with a default to fall back on if the string is invalid.</summary>
     public sealed class StringParser : AbstractStringParser
     {
         private string _value;
         private string _default;
 
-        public override string Value
-        {
-            get
-            {
-                return _value;
-            }
-            [MemberNotNull(nameof(_value))]
-            set
-            {
-                _value = value ?? throw new ArgumentNullException(nameof(value));
-                Reload();
-            }
-        }
-        public override string DefaultValue
-        {
-            get
-            {
-                return _default;
-            }
-            [MemberNotNull(nameof(_default))]
-            set
-            {
-                _default = value ?? throw new ArgumentNullException(nameof(value));
-            }
-        }
         public StringParser(string defaultValue)
         {
             DefaultValue = defaultValue;
@@ -43,6 +19,21 @@ namespace KeybindManager
             DefaultValue = defaultValue;
             Value = value;
         }
-    }
 
+        public override string Value
+        {
+            get => _value;
+            set
+            {
+                _value = value ?? throw new ArgumentNullException(nameof(value));
+                Reload();
+            }
+        }
+
+        public override string DefaultValue
+        {
+            get => _default;
+            set => _default = value ?? throw new ArgumentNullException(nameof(value));
+        }
+    }
 }

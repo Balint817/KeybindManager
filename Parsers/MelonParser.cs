@@ -1,67 +1,55 @@
-﻿using MelonLoader;
-using System.Diagnostics.CodeAnalysis;
+using System;
+using MelonLoader;
 
 namespace KeybindManager
 {
+    /// <summary>Keys stored in a MelonPreferences entry. Editing the config file takes effect right away.</summary>
     public sealed class MelonParser : AbstractStringParser, ISafeDisposable
     {
-        public bool IsDisposed { get; private set; }
-        public void Dispose()
-        {
-            _entry.OnEntryValueChanged.Unsubscribe(ReloadEvent);
-            _entry = null!;
-            IsDisposed = true;
-        }
-
         private MelonPreferences_Entry<string> _entry;
-
-        public MelonPreferences_Entry<string> Entry
-        {
-            get
-            {
-                return _entry;
-            }
-            [MemberNotNull(nameof(_entry))]
-            set
-            {
-                _entry = value ?? throw new ArgumentNullException(nameof(value));
-                Reload();
-            }
-        }
-
-        public override string Value
-        {
-            get
-            {
-                return _entry.Value;
-            }
-            set
-            {
-                _entry.Value = value;
-                Reload();
-            }
-        }
-        public override string DefaultValue
-        {
-            get
-            {
-                return _entry.DefaultValue;
-            }
-            set
-            {
-                _entry.DefaultValue = value;
-            }
-        }
 
         public MelonParser(MelonPreferences_Entry<string> entry)
         {
-            Entry = entry;
+            _entry = entry ?? throw new ArgumentNullException(nameof(entry));
             entry.OnEntryValueChanged.Subscribe(ReloadEvent);
+            Reload();
         }
+
+        public bool IsDisposed { get; private set; }
+
+        public MelonPreferences_Entry<string> Entry => _entry;
+
+        public override string Value
+        {
+            get => _entry.Value;
+            set
+            {
+                if (_entry.Value == value)
+                {
+                    // No change means no change event, so reload by hand.
+                    Reload();
+                    return;
+                }
+                _entry.Value = value; // raises OnEntryValueChanged, which reloads
+            }
+        }
+
+        public override string DefaultValue
+        {
+            get => _entry.DefaultValue;
+            set => _entry.DefaultValue = value;
+        }
+
+        public void Dispose()
+        {
+            if (IsDisposed) return;
+            IsDisposed = true;
+            _entry.OnEntryValueChanged.Unsubscribe(ReloadEvent);
+        }
+
         private void ReloadEvent(string oldValue, string newValue)
         {
             Reload();
         }
-
     }
 }

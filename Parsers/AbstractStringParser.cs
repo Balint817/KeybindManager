@@ -1,36 +1,62 @@
-﻿using KeybindManager.Parsers;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using KeybindManager.Parsers;
 using MelonLoader;
 using UnityEngine;
 
 namespace KeybindManager
 {
+    /// <summary>
+    /// Reads keys from text like "LeftControl S", "$LeftShift A" (the dollar sign means the order matters) or "Air1 Space".
+    /// Names are not case sensitive.
+    /// </summary>
     public abstract class AbstractStringParser : AbstractParser, IOrderToggleableParser
     {
-        private static readonly Dictionary<string, KeyCode> _d = Utils.GetNameValuePairs<KeyCode>().ToDictionary(x => x.Key.ToLowerInvariant(), x => x.Value);
-        private static readonly Dictionary<string, SpecialKeyType> _sd = Utils.GetNameValuePairs<SpecialKeyType>().ToDictionary(x => x.Key.ToLowerInvariant(), x => x.Value);
+        private static readonly Dictionary<string, KeyCode> KeyNames = BuildLookup<KeyCode>();
+        private static readonly Dictionary<string, SpecialKeyType> SpecialNames = BuildLookup<SpecialKeyType>();
 
         private bool _ignoreForceOrder;
+
+        private static Dictionary<string, T> BuildLookup<T>() where T : struct, Enum
+        {
+            var result = new Dictionary<string, T>();
+            foreach (var pair in Utils.GetNameValuePairs<T>())
+            {
+                result[pair.Key.ToLowerInvariant()] = pair.Value;
+            }
+            return result;
+        }
+
+        public abstract string Value { get; set; }
+        public abstract string DefaultValue { get; set; }
+
+        /// <summary>When true the keys are checked in any order, even if the string starts with a dollar sign.</summary>
         public bool IgnoreForceOrder
         {
-            get
-            {
-                
-                return _ignoreForceOrder;
-            }
+            get => _ignoreForceOrder;
             set
             {
-                if (value != _ignoreForceOrder)
+                if (value == _ignoreForceOrder) return;
+                bool oldForceOrder = ForceOrder;
+                _ignoreForceOrder = value;
+                if (ForceOrder != oldForceOrder)
                 {
-                    _ignoreForceOrder = value;
-                    InvokeOnReload(null, _forceOrder);
+                    InvokeOnReload(null, oldForceOrder);
                 }
             }
         }
+
         public override bool ForceOrder => !_ignoreForceOrder && _forceOrder;
+
+        /// <summary>Reads one key name. Special keys look like "Air2", "GroundBound0" or "AnyInput".</summary>
         public static bool TryParse(string keyName, out KeyCode result)
         {
+            result = KeyCode.None;
+            if (string.IsNullOrEmpty(keyName)) return false;
+
             keyName = keyName.ToLowerInvariant();
-            if (_d.TryGetValue(keyName, out result))
+            if (KeyNames.TryGetValue(keyName, out result))
             {
                 return true;
             }
@@ -39,110 +65,106 @@ namespace KeybindManager
                 result = KeyCode.None;
                 return true;
             }
-            foreach (var kv in _sd)
+
+            foreach (var pair in SpecialNames)
             {
-                var specialKeyName = kv.Key;
-                if (!keyName.StartsWith(specialKeyName))
+                string prefix = pair.Key;
+                if (!keyName.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     continue;
                 }
-                var specialKeyValue = kv.Value;
-                if (keyName.Length == specialKeyName.Length)
+
+                if (keyName.Length == prefix.Length)
                 {
-                    if (specialKeyValue > Utils.MinExactSpecialKey)
-                    {
-                        try
-                        {
-                            result = Utils.GetKeyCode(specialKeyValue, 0);
-                        }
-                        catch (Exception ex)
-                        {
-                            MelonLogger.Error(ex);
-                            return false;
-                        }
-                        return true;
-                    }
-                    continue;
+                    // Only the Any keys stand alone. The indexed ones need a number.
+                    if (!Utils.IsExactSpecial(pair.Value)) continue;
+                    result = Utils.GetKeyCode(pair.Value, 0);
+                    return true;
                 }
-                keyName = keyName[specialKeyName.Length..];
-                if (!byte.TryParse(keyName, out var b))
+
+                // "airbound1" also starts with "air", so a failed number is not the end of the search.
+                if (Utils.IsExactSpecial(pair.Value) || !byte.TryParse(keyName.Substring(prefix.Length), out byte index))
                 {
                     continue;
                 }
-                try
-                {
-                    result = Utils.GetKeyCode(specialKeyValue, b);
-                }
-                catch (Exception ex)
-                {
-                    MelonLogger.Error(ex);
-                    return false;
-                }
+                result = Utils.GetKeyCode(pair.Value, index);
                 return true;
             }
+
+            result = KeyCode.None;
             return false;
         }
-        public abstract string Value { get; set; }
-        public abstract string DefaultValue { get; set; }
+
+        /// <summary>
+        /// Reads a whole keybind string. An empty string is a valid, empty keybind.
+        /// On failure, <paramref name="error"/> says what was wrong.
+        /// </summary>
+        public static bool TryParseKeybind(string text, out KeyCode[] keys, out bool forceOrder, out string error)
+        {
+            keys = EmptyKeys;
+            forceOrder = false;
+            error = null;
+
+            string trimmed = text?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return true;
+            }
+
+            if (trimmed[0] == '$')
+            {
+                forceOrder = true;
+                trimmed = trimmed.Substring(1);
+            }
+
+            var parsed = new List<KeyCode>();
+            foreach (string name in trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!TryParse(name, out KeyCode key))
+                {
+                    keys = EmptyKeys;
+                    forceOrder = false;
+                    error = $"unknown key \"{name}\"";
+                    return false;
+                }
+                parsed.Add(key);
+            }
+
+            if (forceOrder && parsed.Count == 0)
+            {
+                forceOrder = false;
+                error = "nothing after the order marker";
+                return false;
+            }
+
+            keys = parsed.ToArray();
+            return true;
+        }
+
         public override void Reload()
         {
             var oldKeys = KeysInternal;
-            var oldForceOrder = _forceOrder;
-            var trimmed = Value?.Trim();
-            if (trimmed is null || trimmed.Length == 0)
+            bool oldForceOrder = _forceOrder;
+
+            if (TryParseKeybind(Value, out KeyCode[] keys, out bool forceOrder, out string error))
             {
+                KeysInternal = keys;
+                _forceOrder = forceOrder;
                 LastReloadSuccess = true;
-                KeysInternal = EmptyKeys;
-                _forceOrder = false;
                 InvokeOnReload(oldKeys, oldForceOrder);
                 return;
             }
+
             LastReloadSuccess = false;
-
-            bool isForceOrder = false;
-            if (trimmed[0] == '$')
+            if (Value == DefaultValue)
             {
-                if (trimmed.Length == 1)
-                {
-                    if (Value == DefaultValue)
-                    {
-                        MelonLogger.Error($"Failed to parse default keys \"{DefaultValue}\", go cry to the mod's creator");
-                        InvokeOnReload(null, null);
-                        return;
-                    }
-                    MelonLogger.Error($"Failed to parse key \"{Value}\", attempting fallback to default keys '{DefaultValue}'");
-                    Value = DefaultValue;
-                    return;
-                }
-                trimmed = trimmed[1..];
-                isForceOrder = true;
+                MelonLogger.Error($"Could not read the default keybind \"{DefaultValue}\" ({error}). This is a bug in the mod that uses it.");
+                InvokeOnReload(null, null);
+                return;
             }
-            trimmed = trimmed.ToLowerInvariant();
-            var result = new List<KeyCode>();
-            foreach (var key in trimmed.Split(' '))
-            {
-                if (key.Length == 0) continue;
 
-                if (TryParse(key, out KeyCode parsed))
-                {
-                    result.Add(parsed);
-                    continue;
-                }
-
-                if (Value == DefaultValue)
-                {
-                    MelonLogger.Error($"Failed to parse default keys \"{DefaultValue}\", go cry to the mod's creator");
-                    InvokeOnReload(null, null);
-                    return;
-                }
-                MelonLogger.Error($"Failed to parse key \"{key}\" in \"{Value}\", attempting fallback to default keys '{DefaultValue}'");
-                Value = DefaultValue;
-            }
-            KeysInternal = result.ToArray();
-            _forceOrder = isForceOrder;
-            LastReloadSuccess = true;
-            InvokeOnReload(oldKeys, oldForceOrder);
+            MelonLogger.Error($"Could not read the keybind \"{Value}\" ({error}), using the default \"{DefaultValue}\" instead.");
+            Value = DefaultValue; // the setter reloads
         }
     }
-
 }
